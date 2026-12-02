@@ -38,6 +38,11 @@ import { createThirdwebProxyComponent } from './adapters/thirdweb-proxy'
 import { createRateLimiterComponent } from './adapters/rate-limiter'
 import { createMagicComponent } from './adapters/magic'
 import { createContentPolicyComponent } from './adapters/content-policy'
+import { createTenjinDbComponent } from './adapters/tenjin-db'
+import { createDwhEventsComponent } from './adapters/dwh-events'
+import { createTenjinApiComponent } from './adapters/tenjin-api'
+import { createTenjinAlertsComponent } from './adapters/tenjin-alerts'
+import { createTenjinSyncComponent } from './adapters/tenjin-sync'
 
 // Initialize all the components of the app
 export async function initComponents(): Promise<AppComponents> {
@@ -104,6 +109,19 @@ export async function initComponents(): Promise<AppComponents> {
   const rateLimiter = await createRateLimiterComponent({ metrics })
   const magic = await createMagicComponent({ config, fetch, logs })
   const contentPolicy = await createContentPolicyComponent({ fetch, config, logs, featureFlagsDb, placesDb })
+  const tenjinDb = await createTenjinDbComponent({ pg })
+  const dwhEvents = await createDwhEventsComponent({ config, fetch })
+  const tenjinApi = await createTenjinApiComponent({ config, fetch })
+  const tenjinAlerts = await createTenjinAlertsComponent({ config, fetch, logs })
+  const tenjinSync = await createTenjinSyncComponent({
+    config,
+    logs,
+    metrics,
+    tenjinDb,
+    tenjinApi,
+    dwhEvents,
+    tenjinAlerts
+  })
 
   await instrumentHttpServerWithPromClientRegistry({ metrics, server, config, registry: metrics.registry! })
 
@@ -142,7 +160,13 @@ export async function initComponents(): Promise<AppComponents> {
     thirdwebProxy,
     rateLimiter,
     magic,
-    contentPolicy
+    contentPolicy,
+    tenjinDb,
+    dwhEvents,
+    tenjinApi,
+    tenjinAlerts,
+    // After pg: its loops query the buffer, and start order is this object's key order.
+    tenjinSync
   }
 }
 

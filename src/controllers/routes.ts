@@ -96,6 +96,14 @@ import { whoamiHandler } from "./handlers/wallets/whoami-handler"
 import { attestIosChallengeHandler } from "./handlers/attest/challenge-handler"
 import { attestSessionHandler } from "./handlers/attest/session-handler"
 
+// Tenjin attribution + spend → warehouse (godot-explorer#3403)
+import { tenjinCallbackHandler } from "./handlers/tenjin/tenjin-callback-handler"
+import { flushTenjinHandler } from "./handlers/backoffice/tenjin/flush-tenjin-handler"
+import { getTenjinStatusHandler } from "./handlers/backoffice/tenjin/get-tenjin-status-handler"
+import { pullTenjinReportsHandler } from "./handlers/backoffice/tenjin/pull-tenjin-reports-handler"
+import { uploadTenjinBackfillHandler } from "./handlers/backoffice/tenjin/upload-tenjin-backfill-handler"
+import { createTenjinSuppressionHandler } from "./handlers/backoffice/tenjin/create-tenjin-suppression-handler"
+
 // We return the entire router because it will be easier to test than a whole server
 export async function setupRouter(globalContext: GlobalContext): Promise<Router<GlobalContext>> {
   const router = new Router<GlobalContext>()
@@ -208,6 +216,15 @@ export async function setupRouter(globalContext: GlobalContext): Promise<Router<
   // attestation per request.
   router.post("/attest/session", attestSessionHandler)
 
+  // ============== TENJIN S2S CALLBACKS ==============
+  // Called by Tenjin's servers, one request per install, re-engagement or funnel event. The
+  // path segment is a shared secret (TENJIN_CALLBACK_SECRET); without it configured the route
+  // answers 404 like an unknown path. No signed fetch and no per-IP rate limit: every callback
+  // comes from Tenjin's few servers, which would share a single bucket. GET is what Tenjin is
+  // given; POST is accepted too so switching the method needs no deploy.
+  router.get("/tenjin/callback/:secret", tenjinCallbackHandler)
+  router.post("/tenjin/callback/:secret", tenjinCallbackHandler)
+
   // ============== BACKOFFICE ENDPOINTS ==============
   // require signed fetch + ALLOWED_USERS
 
@@ -272,6 +289,13 @@ export async function setupRouter(globalContext: GlobalContext): Promise<Router<
   router.get("/backoffice/push/campaigns/:id/stats", signedFetch, getPushStatsHandler)
   router.post("/backoffice/push/feed/sync", signedFetch, syncPushFeedHandler)
   router.get("/backoffice/push/stats/daily", signedFetch, getPushDailySendsHandler)
+
+  // Tenjin pipeline: the background loops, made triggerable, plus the backfill and deletions.
+  router.get("/backoffice/tenjin/status", signedFetch, getTenjinStatusHandler)
+  router.post("/backoffice/tenjin/flush", signedFetch, flushTenjinHandler)
+  router.post("/backoffice/tenjin/reports/pull", signedFetch, pullTenjinReportsHandler)
+  router.post("/backoffice/tenjin/backfill", signedFetch, uploadTenjinBackfillHandler)
+  router.post("/backoffice/tenjin/suppressions", signedFetch, createTenjinSuppressionHandler)
 
   return router
 }

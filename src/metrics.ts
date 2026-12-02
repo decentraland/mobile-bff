@@ -54,6 +54,41 @@ export const metricDeclarations = {
     help: 'GET /device-support lookups by whether the queried SoC had a row',
     type: IMetricsComponent.CounterType,
     labelNames: ['found']
+  },
+  // Tenjin S2S callbacks by kind and what happened to them. `unauthorized` climbing means
+  // someone is probing the route or a callback still carries a rotated secret; `invalid` means
+  // Tenjin changed the template; `error` means the buffer insert failed and Tenjin is retrying.
+  tenjin_callbacks_total: {
+    help: 'Tenjin S2S callbacks by kind and result (stored, duplicate, suppressed, invalid, unauthorized, error)',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['kind', 'result']
+  },
+  // Buffered callbacks sent to (or refused by) the warehouse's generic events API.
+  tenjin_flush_rows_total: {
+    help: 'Tenjin callback rows flushed to the warehouse, by result',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['result']
+  },
+  // A buffer that only grows, or whose oldest row only ages, is a sink that stopped draining.
+  tenjin_buffer_unflushed_rows: {
+    help: 'Tenjin callbacks waiting to be flushed to the warehouse',
+    type: IMetricsComponent.GaugeType,
+    labelNames: []
+  },
+  tenjin_buffer_oldest_unflushed_seconds: {
+    help: 'Age of the oldest Tenjin callback not yet flushed to the warehouse',
+    type: IMetricsComponent.GaugeType,
+    labelNames: []
+  },
+  tenjin_report_pulls_total: {
+    help: 'Tenjin Reporting API pulls by report and result',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['report', 'result']
+  },
+  tenjin_report_rows_total: {
+    help: 'Rows read from the Tenjin Reporting API, by report',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['report']
   }
 }
 

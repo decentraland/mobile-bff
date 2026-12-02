@@ -68,6 +68,18 @@ version number cannot separate broken from fixed — only the track can. The han
 enforces the cap; soft gates (`recommendedVersionNumber`) still work on those builds and
 stay unrestricted.
 
+#### Tenjin (attribution + ad spend → warehouse)
+
+- `GET/POST /tenjin/callback/:secret` - Tenjin S2S callbacks, public; the path segment is the
+  shared secret `TENJIN_CALLBACK_SECRET` (wrong or unset → the router's own 404)
+- `/backoffice/tenjin/{status,flush,reports/pull,backfill,suppressions}` - operator endpoints
+
+`src/adapters/tenjin-sync.ts` flushes the callback buffer to the generic DWH events API
+(`src/adapters/dwh-events.ts`) and pulls Tenjin reports daily. Never log the callback URL,
+its params or ids: the logger runs at every level in production. Laptop-only scripts (callback
+provisioning, export download, signed backoffice requests) live in `tools/`. Runbooks:
+`docs/tenjin.md`.
+
 #### Content Moderation (Backoffice)
 
 Backoffice endpoints require signed fetch + wallet address in `ALLOWED_USERS` env var:

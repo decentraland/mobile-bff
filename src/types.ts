@@ -36,6 +36,11 @@ import { IThirdwebProxyComponent } from './adapters/thirdweb-proxy'
 import { IRateLimiterComponent } from './adapters/rate-limiter'
 import { IMagicComponent } from './adapters/magic'
 import { IContentPolicyComponent } from './adapters/content-policy'
+import { ITenjinDbComponent } from './adapters/tenjin-db'
+import { IDwhEventsComponent } from './adapters/dwh-events'
+import { ITenjinApiComponent } from './adapters/tenjin-api'
+import { ITenjinAlertsComponent } from './adapters/tenjin-alerts'
+import { ITenjinSyncComponent } from './adapters/tenjin-sync'
 
 export type GlobalContext = {
   components: BaseComponents
@@ -77,6 +82,11 @@ export type BaseComponents = {
   rateLimiter: IRateLimiterComponent
   magic: IMagicComponent
   contentPolicy: IContentPolicyComponent
+  tenjinDb: ITenjinDbComponent
+  dwhEvents: IDwhEventsComponent
+  tenjinApi: ITenjinApiComponent
+  tenjinAlerts: ITenjinAlertsComponent
+  tenjinSync: ITenjinSyncComponent
 }
 
 // components used in runtime

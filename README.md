@@ -374,6 +374,21 @@ On failure, `ok=false` and `code` carries one of:
 
 Session-token errors at `/wallets/sign-message` carry `ATTESTATION_SESSION_MISSING`, `ATTESTATION_SESSION_MALFORMED`, `ATTESTATION_SESSION_BAD_SIGNATURE`, `ATTESTATION_SESSION_EXPIRED`, or `ATTESTATION_SESSION_BAD_VERSION`.
 
+### Tenjin (attribution + ad spend → warehouse)
+
+Lands Tenjin's install attribution, funnel events and daily ad spend in Snowflake, next to
+Segment (decentraland/godot-explorer#3403). Dormant until configured. How it works, the
+configuration and the runbooks: [docs/tenjin.md](docs/tenjin.md).
+
+| Method | Path | Auth | What it does |
+|--------|------|------|--------------|
+| `GET`/`POST` | `/tenjin/callback/:secret` | Path secret | Tenjin S2S callbacks (installs, re-engagements, funnel events), buffered then flushed to the warehouse |
+| `GET` | `/backoffice/tenjin/status` | signedFetch + ALLOWED_USERS | What is configured, the callback buffer, the last runs |
+| `POST` | `/backoffice/tenjin/flush` | signedFetch + ALLOWED_USERS | Flush the buffer now |
+| `POST` | `/backoffice/tenjin/reports/pull` | signedFetch + ALLOWED_USERS | Re-pull spend / SKAN for a date range |
+| `POST` | `/backoffice/tenjin/backfill` | signedFetch + ALLOWED_USERS | Upload a Tenjin raw export CSV |
+| `POST` | `/backoffice/tenjin/suppressions` | signedFetch + ALLOWED_USERS | Apply a deletion request |
+
 ## Environment Variables
 
 | Variable | Description |
@@ -393,6 +408,10 @@ Session-token errors at `/wallets/sign-message` carry `ATTESTATION_SESSION_MISSI
 | `ATTESTATION_SESSION_TTL_MS` | Session-token TTL in ms. Default 48h. Longer TTL = fewer attestations but wider replay window if a token leaks. |
 | `MAGIC_SECRET_KEY` | **Required.** Magic Link admin secret used by `POST /deletion` to delete the user's Magic wallet. Boot fails if unset. |
 | `MAGIC_API_BASE` | Optional override for the Magic API base URL (default: `https://api.magic.link`). |
+| `TENJIN_CALLBACK_SECRET` | Shared secret in the Tenjin callback path, ≥ 32 chars (`openssl rand -hex 32`). Empty: the route answers 404. `TENJIN_CALLBACK_SECRET_PREVIOUS` is also accepted during a rotation. |
+| `TENJIN_API_TOKEN` / `TENJIN_APP_IDS` | Read-only Tenjin token and the app ids for the daily spend / SKAN pull. Empty token: no pull. |
+| `ANALYTICS_API_URL` / `ANALYTICS_API_TOKEN` / `TENJIN_DWH_CONTEXT` | Decentraland's generic DWH events API and the `context` Tenjin rows are sent under. Empty token: callbacks buffer, nothing is sent. |
+| `TENJIN_ALERT_SLACK_WEBHOOK_URL` | Slack webhook for pipeline alerts. Intervals, batch sizes and windows: `.env.default`. |
 
 ## Database
 
