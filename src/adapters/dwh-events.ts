@@ -14,7 +14,7 @@ import { AppComponents } from '../types'
  * Snowflake database) would replace this file and nothing else.
  */
 
-export type DwhEventName = 'callbacks' | 'report_rows' | 'pull_run' | 'export_rows' | 'suppression'
+export type DwhEventName = 'callbacks' | 'report_rows' | 'pull_run' | 'suppression'
 
 export type IDwhEventsComponent = {
   isConfigured(): boolean

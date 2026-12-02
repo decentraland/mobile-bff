@@ -112,7 +112,6 @@ test('tenjin backoffice endpoints', function ({ components }) {
     ['GET', '/backoffice/tenjin/status'],
     ['POST', '/backoffice/tenjin/flush'],
     ['POST', '/backoffice/tenjin/reports/pull'],
-    ['POST', '/backoffice/tenjin/backfill'],
     ['POST', '/backoffice/tenjin/suppressions']
   ])('%s %s without a signed fetch responds 401', async (method, path) => {
     const r = await components.localFetch.fetch(path, { method })
@@ -168,12 +167,6 @@ test('tenjin backoffice endpoints', function ({ components }) {
     )
     expect(refused.status).toBe(409)
     expect((await refused.json()).error).toBe('TENJIN_API_TOKEN is not configured')
-  })
-
-  it('refuses a backfill while no sink is configured', async () => {
-    const r = await signed(operator, 'POST', '/backoffice/tenjin/backfill', 'uuid,event\nu1,open\n', 'text/csv')
-
-    expect(r.status).toBe(409)
   })
 
   it("stores a suppression and deletes the person's buffered rows", async () => {

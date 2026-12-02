@@ -57,7 +57,7 @@ tags:
       the service buffers those callbacks in Postgres and flushes them to Decentraland's generic
       DWH events API every few minutes, and once a day pulls spend and SKAN reports from
       Tenjin's Reporting API the same way. The backoffice endpoints make each background step
-      triggerable and add the backfill and deletion requests. No advertising id, IP address or
+      triggerable and add deletion requests. No advertising id, IP address or
       user agent is ever stored. Runbooks: `docs/tenjin.md`.
 
 paths:
@@ -1726,50 +1726,6 @@ paths:
           description: Not configured (Tenjin token or warehouse sink), or a pull is already running
         '502':
           description: Tenjin or the warehouse failed; the cause is in the service logs
-
-  /backoffice/tenjin/backfill:
-    post:
-      tags:
-        - Tenjin
-      summary: Upload a Tenjin raw export to the warehouse (backoffice)
-      description: |
-        Sends the rows of one Tenjin raw data export (the CSV Tenjin produces; at most 16 MiB,
-        `tools/tenjin/export-download.ts` splits bigger ones) to the warehouse as `export_rows`
-        events. Used for the history before the callbacks existed and to fill a gap if callbacks
-        were lost. Advertising ids, developer device ids, IP addresses, user agents, receipts,
-        device models, referrers and consent strings are dropped before anything is sent.
-        Uploading the same file twice is safe: the warehouse keeps one row per export `uuid`.
-      operationId: uploadTenjinBackfill
-      security:
-        - signedFetch: []
-      parameters:
-        - name: source
-          in: query
-          required: false
-          description: The export file's name, recorded with the rows for traceability
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          text/csv:
-            schema:
-              type: string
-      responses:
-        '200':
-          description: Rows and events sent, and the columns dropped
-        '400':
-          description: Not a Tenjin raw export, or a malformed row
-        '401':
-          description: Missing or invalid signed fetch
-        '403':
-          description: Signer is not in ALLOWED_USERS
-        '409':
-          description: The warehouse sink is not configured
-        '413':
-          description: Upload over 16 MiB; split the file
-        '502':
-          description: The warehouse refused part of the upload; upload the file again
 
   /backoffice/tenjin/suppressions:
     post:

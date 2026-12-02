@@ -28,9 +28,9 @@ Tenjin Reporting API ◀─ daily pull, 03:00 UTC ─┐                        
   spend for D-7…D-1 and SKAN for D-30…D-1, one `report_rows` event per page and one `pull_run`
   summary. The warehouse keeps the latest pull per key.
 - **Events in the warehouse** (`event_name` in `stg_snowpipe_generic_table`, body in `event_body`):
-  `callbacks`, `report_rows`, `pull_run`, `export_rows` (backfill), `suppression`. Every body has
-  `schema_version` and `env`; dedupe on `dedupe_key` (callbacks) and `uuid` (export rows), never on
-  the warehouse's own `event_id`, which changes when a row is re-sent.
+  `callbacks`, `report_rows`, `pull_run`, `suppression`. Every body has `schema_version` and
+  `env`; dedupe callbacks on `dedupe_key`, never on the warehouse's own `event_id`, which changes
+  when a row is re-sent.
 
 Every part is dormant until configured. Configuration is in `.env.default` (Tenjin section);
 secrets come from SSM through `decentraland/definitions`.
@@ -48,8 +48,8 @@ Plain env per environment: `TENJIN_APP_IDS`, `TENJIN_DWH_CONTEXT` (`mobile_bff#t
 ## Tools
 
 Backoffice endpoints need a signed fetch from a wallet in `ALLOWED_USERS`;
-`tools/backoffice-request.ts` sends one. The Tenjin-side steps need a Tenjin token whose role
-can manage callbacks and exports, used from a laptop only. See `tools/README.md`.
+`tools/backoffice-request.ts` sends one. Provisioning the callbacks needs a Tenjin token whose
+role can manage them, used from a laptop only. See `tools/README.md`.
 
 ## Runbooks
 
@@ -101,18 +101,8 @@ Rows wait in Postgres and go out on the next flush once it recovers; `POST
 ### No installs for 12 hours
 
 Callbacks stopped: check Callback Health in Tenjin, that the route answers (a deploy that dropped
-the secret answers 404), and that the callbacks are still active. Then recover the gap with a
-backfill.
-
-### Backfill, or recover lost callbacks
-
-1. `tools/tenjin/export-download.ts --app <id> --from <day> --to <day> --out <dir>` per app.
-2. Upload each file: `tools/backoffice-request.ts POST <host>/backoffice/tenjin/backfill?source=<file>
-   --file <file> --content-type text/csv`.
-3. Delete the files: they hold ad ids and IPs until the upload drops them.
-
-Uploading a file twice is safe (one row per export `uuid` in the warehouse). Tenjin keeps
-user-level raw data for a limited time (90–180 days), so backfill early.
+the secret answers 404), and that the callbacks are still active. Callbacks Tenjin gave up
+retrying are not recovered automatically.
 
 ### A deletion request
 

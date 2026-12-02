@@ -4,13 +4,10 @@ import {
   addDays,
   buildCallbackUrl,
   callbackName,
-  chunk,
   lookbackWindow,
   matchesCallbackSecret,
   normalizeReportRow,
   parseCallbackQuery,
-  parseCsv,
-  parseExportCsv,
   parseFlag,
   parseMillis,
   planCallbacks,
@@ -341,61 +338,5 @@ describe('report windows and queries', () => {
       date: '2026-11-27',
       spend: null
     })
-  })
-})
-
-describe('raw export CSV', () => {
-  const header =
-    'uuid,event_type,event,created_at,customer_user_id,analytics_installation_id,advertising_id,ip_address,user_agent,device,referrer,ad_network_name'
-
-  it('drops the denied columns and turns empty fields into null', () => {
-    const csv = `${header}\nu1,install,open,2026-11-27 20:59:06.000000,c1,i1,AAAA,1.2.3.4,ua,Pixel 7,utm_source=x,Organic\nu2,event,eula_accepted,2026-11-27 21:00:00.000000,,i1,,,,,,Organic\n`
-    const result = parseExportCsv(csv)
-
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.export.droppedColumns).toEqual(['advertising_id', 'ip_address', 'user_agent', 'device', 'referrer'])
-    expect(result.export.rows).toEqual([
-      {
-        uuid: 'u1',
-        event_type: 'install',
-        event: 'open',
-        created_at: '2026-11-27 20:59:06.000000',
-        customer_user_id: 'c1',
-        analytics_installation_id: 'i1',
-        ad_network_name: 'Organic'
-      },
-      {
-        uuid: 'u2',
-        event_type: 'event',
-        event: 'eula_accepted',
-        created_at: '2026-11-27 21:00:00.000000',
-        customer_user_id: null,
-        analytics_installation_id: 'i1',
-        ad_network_name: 'Organic'
-      }
-    ])
-  })
-
-  it('refuses a file that is not a raw export, or a row without a uuid or with the wrong width', () => {
-    expect(parseExportCsv('')).toEqual({ ok: false, error: 'the file is empty' })
-    expect(parseExportCsv('user_id,token\n1,2\n')).toEqual({
-      ok: false,
-      error: 'not a Tenjin raw export: no uuid column'
-    })
-    expect(parseExportCsv('uuid,event\n,open\n')).toEqual({ ok: false, error: 'line 2 has no uuid' })
-    expect(parseExportCsv('uuid,event\nu1\n')).toEqual({ ok: false, error: 'line 2 has 1 fields, the header has 2' })
-  })
-
-  it('parses quotes, doubled quotes, commas and newlines inside quotes, CRLF and a BOM', () => {
-    expect(parseCsv('﻿a,b\r\n"x, y","say ""hi"""\r\n"multi\nline",z')).toEqual([
-      ['a', 'b'],
-      ['x, y', 'say "hi"'],
-      ['multi\nline', 'z']
-    ])
-  })
-
-  it('chunks rows for the warehouse', () => {
-    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]])
   })
 })

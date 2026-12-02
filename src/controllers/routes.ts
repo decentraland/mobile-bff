@@ -101,7 +101,6 @@ import { tenjinCallbackHandler } from "./handlers/tenjin/tenjin-callback-handler
 import { flushTenjinHandler } from "./handlers/backoffice/tenjin/flush-tenjin-handler"
 import { getTenjinStatusHandler } from "./handlers/backoffice/tenjin/get-tenjin-status-handler"
 import { pullTenjinReportsHandler } from "./handlers/backoffice/tenjin/pull-tenjin-reports-handler"
-import { uploadTenjinBackfillHandler } from "./handlers/backoffice/tenjin/upload-tenjin-backfill-handler"
 import { createTenjinSuppressionHandler } from "./handlers/backoffice/tenjin/create-tenjin-suppression-handler"
 
 // We return the entire router because it will be easier to test than a whole server
@@ -290,11 +289,10 @@ export async function setupRouter(globalContext: GlobalContext): Promise<Router<
   router.post("/backoffice/push/feed/sync", signedFetch, syncPushFeedHandler)
   router.get("/backoffice/push/stats/daily", signedFetch, getPushDailySendsHandler)
 
-  // Tenjin pipeline: the background loops, made triggerable, plus the backfill and deletions.
+  // Tenjin pipeline: the background loops, made triggerable, plus deletion requests.
   router.get("/backoffice/tenjin/status", signedFetch, getTenjinStatusHandler)
   router.post("/backoffice/tenjin/flush", signedFetch, flushTenjinHandler)
   router.post("/backoffice/tenjin/reports/pull", signedFetch, pullTenjinReportsHandler)
-  router.post("/backoffice/tenjin/backfill", signedFetch, uploadTenjinBackfillHandler)
   router.post("/backoffice/tenjin/suppressions", signedFetch, createTenjinSuppressionHandler)
 
   return router

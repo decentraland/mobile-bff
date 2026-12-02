@@ -4,8 +4,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
  * Tenjin attribution and ad spend into the warehouse (decentraland/godot-explorer#3403).
  *
  * The pure half: what a Tenjin S2S callback may carry and how it is parsed and keyed, the
- * callbacks this service provisions in Tenjin, the windows and parameters of the daily report
- * pull, and what a raw-export row may keep. Nothing here does I/O.
+ * callbacks this service provisions in Tenjin, and the windows and parameters of the daily report
+ * pull. Nothing here does I/O.
  */
 
 export const CALLBACK_KINDS = ['install', 'reattribution', 'event'] as const
@@ -32,7 +32,7 @@ const MAX_EVENT_LENGTH = 64
  * `analytics_installation_id`.
  *
  * `{{campaign_id}}` is the ad network's id (same as `{{remote_campaign_id}}`);
- * `{{tenjin_campaign_id}}` is the one the Reporting API and the raw exports use, so both are kept.
+ * `{{tenjin_campaign_id}}` is the one the Reporting API uses, so both are kept.
  */
 export const CALLBACK_MACROS = {
   event: '{{event}}',
@@ -420,121 +420,6 @@ export function normalizeReportRow(attributes: Record<string, unknown>): Record<
     }
   }
   return row
-}
-
-// ---- Raw export backfill ----
-
-/**
- * Raw-export columns that never leave this service. Same rule as the callback template:
- * nothing that identifies a device or a network location. `device` is the phone model and
- * `referrer` the install-referrer string; both came back populated in the first export.
- */
-export const EXPORT_DENIED_COLUMNS: ReadonlySet<string> = new Set([
-  'advertising_id',
-  'developer_device_id',
-  'ip_address',
-  'user_agent',
-  'receipt',
-  'device',
-  'referrer',
-  'iab_tcf'
-])
-
-export type ExportRow = Record<string, string | null>
-export type ParsedExport = { columns: string[]; droppedColumns: string[]; rows: ExportRow[] }
-
-/** Parses a Tenjin raw-export CSV and drops the denied columns. Every row needs a `uuid`. */
-export function parseExportCsv(text: string): { ok: true; export: ParsedExport } | { ok: false; error: string } {
-  const records = parseCsv(text)
-  if (records.length === 0) {
-    return { ok: false, error: 'the file is empty' }
-  }
-  const header = records[0].map((h) => h.trim())
-  if (!header.includes('uuid')) {
-    return { ok: false, error: 'not a Tenjin raw export: no uuid column' }
-  }
-  const keep = header.map((column) => !EXPORT_DENIED_COLUMNS.has(column))
-  const rows: ExportRow[] = []
-  for (let i = 1; i < records.length; i++) {
-    const record = records[i]
-    if (record.length === 1 && record[0] === '') {
-      continue
-    }
-    if (record.length !== header.length) {
-      return { ok: false, error: `line ${i + 1} has ${record.length} fields, the header has ${header.length}` }
-    }
-    const row: ExportRow = {}
-    header.forEach((column, index) => {
-      if (keep[index]) {
-        row[column] = record[index] === '' ? null : record[index]
-      }
-    })
-    if (!row.uuid) {
-      return { ok: false, error: `line ${i + 1} has no uuid` }
-    }
-    rows.push(row)
-  }
-  return {
-    ok: true,
-    export: {
-      columns: header.filter((_, index) => keep[index]),
-      droppedColumns: header.filter((_, index) => !keep[index]),
-      rows
-    }
-  }
-}
-
-/** RFC 4180: quoted fields, doubled quotes, commas and newlines inside quotes, CRLF or LF. */
-export function parseCsv(text: string): string[][] {
-  const records: string[][] = []
-  let record: string[] = []
-  let field = ''
-  let inQuotes = false
-  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0
-
-  for (; i < text.length; i++) {
-    const char = text[i]
-    if (inQuotes) {
-      if (char === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        field += char
-      }
-    } else if (char === '"') {
-      inQuotes = true
-    } else if (char === ',') {
-      record.push(field)
-      field = ''
-    } else if (char === '\n' || char === '\r') {
-      if (char === '\r' && text[i + 1] === '\n') {
-        i++
-      }
-      record.push(field)
-      records.push(record)
-      record = []
-      field = ''
-    } else {
-      field += char
-    }
-  }
-  if (field !== '' || record.length > 0) {
-    record.push(field)
-    records.push(record)
-  }
-  return records
-}
-
-export function chunk<T>(items: T[], size: number): T[][] {
-  const chunks: T[][] = []
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size))
-  }
-  return chunks
 }
 
 function sha256(value: string): Buffer {

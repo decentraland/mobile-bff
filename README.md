@@ -386,7 +386,6 @@ configuration and the runbooks: [docs/tenjin.md](docs/tenjin.md).
 | `GET` | `/backoffice/tenjin/status` | signedFetch + ALLOWED_USERS | What is configured, the callback buffer, the last runs |
 | `POST` | `/backoffice/tenjin/flush` | signedFetch + ALLOWED_USERS | Flush the buffer now |
 | `POST` | `/backoffice/tenjin/reports/pull` | signedFetch + ALLOWED_USERS | Re-pull spend / SKAN for a date range |
-| `POST` | `/backoffice/tenjin/backfill` | signedFetch + ALLOWED_USERS | Upload a Tenjin raw export CSV |
 | `POST` | `/backoffice/tenjin/suppressions` | signedFetch + ALLOWED_USERS | Apply a deletion request |
 
 ## Environment Variables
