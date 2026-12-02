@@ -76,9 +76,13 @@ Moving from dev to prd: provision prd, confirm rows arrive there, then run the s
 
 ### Rotate the callback secret
 
-1. New value in `TENJIN_CALLBACK_SECRET`, the old one in `TENJIN_CALLBACK_SECRET_PREVIOUS`; deploy.
-2. Re-run the provisioning tool with the new secret (it patches the URLs).
-3. After 48 h, empty `TENJIN_CALLBACK_SECRET_PREVIOUS` and deploy.
+1. Copy the current value to a new SSM parameter (e.g. `ops-param-mobile-bff-tenjin-callback-secret-previous`)
+   and map it to `TENJIN_CALLBACK_SECRET_PREVIOUS` in `decentraland/definitions`; it is not wired by
+   default.
+2. Put the new value in `ops-param-mobile-bff-tenjin-callback-secret` and redeploy: ECS reads SSM
+   only when a task starts. Both values are accepted now.
+3. Re-run the provisioning tool with the new secret (it patches the URLs).
+4. After 48 h, drop the `_PREVIOUS` mapping from definitions and delete that parameter.
 
 ### A daily pull failed
 
@@ -123,5 +127,16 @@ user-level raw data for a limited time (90–180 days), so backfill early.
 
 ### Turn it off
 
-Deactivate the callbacks (`provision-callbacks.ts --deactivate`), then empty
-`TENJIN_CALLBACK_SECRET` and `TENJIN_API_TOKEN`. What is in the warehouse stays.
+SSM cannot hold an empty value, and the stack fails if a mapped parameter is missing, so "empty
+the secret" is not an option where values come from SSM. In order of reach:
+
+| To stop | Do | Takes effect |
+|---|---|---|
+| Callbacks arriving | `provision-callbacks.ts --deactivate --base-url https://<host>` | At once, no deploy |
+| Callbacks being accepted | Set `ops-param-mobile-bff-tenjin-callback-secret` to `off` (any value under 32 chars counts as not configured) | Next deploy |
+| Sending to the warehouse | `TENJIN_FLUSH_INTERVAL_MS: '0'` in definitions; rows stay buffered and expire after 30 days | Next deploy |
+| The daily pull | `TENJIN_REPORT_CHECK_INTERVAL_MS: '0'` in definitions, or revoke the token in Tenjin (pulls then fail and alert) | Next deploy / at once |
+| All of it | Remove the Tenjin mappings from `getSsmParameters` in definitions; the parameters can stay | Next deploy |
+
+The three tables are additive and harmless to leave; the migration has a `down` if they must go.
+What is already in the warehouse stays (see the deletion runbook).
