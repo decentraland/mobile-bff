@@ -219,8 +219,9 @@ export async function setupRouter(globalContext: GlobalContext): Promise<Router<
   // Called by Tenjin's servers, one request per install, re-engagement or funnel event. The
   // path segment is a shared secret (TENJIN_CALLBACK_SECRET); without it configured the route
   // answers 404 like an unknown path. No signed fetch and no per-IP rate limit: every callback
-  // comes from Tenjin's few servers, which would share a single bucket. GET is what Tenjin is
-  // given; POST is accepted too so switching the method needs no deploy.
+  // comes from Tenjin's few servers, which would share a single bucket. Tenjin is given POST
+  // (storing a callback is a write) and fills the values into the query string either way, so
+  // GET is accepted too and switching the method needs no deploy.
   router.get("/tenjin/callback/:secret", tenjinCallbackHandler)
   router.post("/tenjin/callback/:secret", tenjinCallbackHandler)
 

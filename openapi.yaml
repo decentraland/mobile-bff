@@ -1582,8 +1582,11 @@ paths:
     get:
       tags:
         - Tenjin
-      summary: Receive a Tenjin S2S callback
+      summary: Receive a Tenjin S2S callback sent by GET
       description: |
+        Same handling as `POST`, which is what the callbacks are provisioned with; accepted so
+        switching a callback's method needs no deploy.
+
         Called by Tenjin's servers, never by a client. The query carries Tenjin macros filled
         in by Tenjin (`tools/tenjin/provision-callbacks.ts` builds the template): customer user
         id, analytics installation id, channel, campaign, site, creative, organic flag, event and
@@ -1619,10 +1622,10 @@ paths:
     post:
       tags:
         - Tenjin
-      summary: Receive a Tenjin S2S callback sent by POST
+      summary: Receive a Tenjin S2S callback
       description: |
-        Same as `GET`, so switching a callback's method needs no deploy. The values are read
-        from the query string; the body is ignored.
+        The method the callbacks are provisioned with. Tenjin fills the macros into the URL, so
+        the values are read from the query string exactly as for `GET`; the body is ignored.
       operationId: receiveTenjinCallbackPost
       security: []
       responses:

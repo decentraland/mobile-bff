@@ -288,7 +288,9 @@ export function planCallbacks(
       name: callbackName(host, spec),
       event: spec.event,
       url: buildCallbackUrl(options.baseUrl, options.secret, spec.kind),
-      http_method: 'GET',
+      // Storing a callback is a write. Tenjin fills the macros into the URL whatever the method
+      // (its docs say nothing about a POST body), so the handler reads the query string either way.
+      http_method: 'POST',
       action: spec.action,
       active: true,
       first_party: true,

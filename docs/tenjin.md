@@ -6,7 +6,7 @@ the two can be joined (decentraland/godot-explorer#3403): CPA, D1 retention and 
 channel and campaign.
 
 ```
-Tenjin ─S2S callback (GET, secret in path)─▶ /tenjin/callback/:secret ─▶ tenjin_callbacks (Postgres buffer)
+Tenjin ─S2S callback (POST, secret in path)─▶ /tenjin/callback/:secret ─▶ tenjin_callbacks (Postgres buffer)
                                                                               │ flush, every 10 min
 Tenjin Reporting API ◀─ daily pull, 03:00 UTC ─┐                              ▼
   (spend, skan_apple, skan_ad_network)         └──────────▶ generic DWH events API (context mobile_bff#tenjin)
