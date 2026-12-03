@@ -26,11 +26,11 @@ describe('tenjin alerts', () => {
   it('sends each kind at most once an hour, and other kinds independently', async () => {
     const { alerts, fetch, advance } = await setup({ TENJIN_ALERT_SLACK_WEBHOOK_URL: 'https://hooks.slack.test/x' })
 
-    await alerts.alert('buffer_stale', 'a')
-    await alerts.alert('buffer_stale', 'b')
+    await alerts.alert('segment_failing', 'a')
+    await alerts.alert('segment_failing', 'b')
     await alerts.alert('no_installs', 'c')
     advance(60 * 60 * 1000)
-    await alerts.alert('buffer_stale', 'd')
+    await alerts.alert('segment_failing', 'd')
 
     expect(fetch.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).text.slice(-1))).toEqual(['a', 'c', 'd'])
   })

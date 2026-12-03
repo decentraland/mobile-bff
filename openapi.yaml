@@ -52,13 +52,13 @@ tags:
       audience is resolved in the warehouse and uploaded per campaign as a CSV.
   - name: Tenjin
     description: |
-      Tenjin attribution and ad spend into the warehouse (decentraland/godot-explorer#3403).
-      Tenjin calls `/tenjin/callback/{secret}` once per install, re-engagement and funnel event;
-      the service buffers those callbacks in Postgres and flushes them to Decentraland's generic
-      DWH events API every few minutes, and once a day pulls spend and SKAN reports from
-      Tenjin's Reporting API the same way. The backoffice endpoints make each background step
-      triggerable and add deletion requests. No advertising id, IP address or
-      user agent is ever stored. Runbooks: `docs/tenjin.md`.
+      Tenjin attribution and ad spend into the warehouse through Segment
+      (decentraland/godot-explorer#3403). Tenjin calls `/tenjin/callback/{secret}` once per
+      install, re-engagement and funnel event; the service sends each one to its own Segment
+      source before answering, and once a day pulls spend and SKAN reports from Tenjin's
+      Reporting API into the same source. Segment's warehouse sync lands both in Snowflake.
+      Nothing about a callback is kept in the service, and no advertising id, IP address or
+      user agent ever leaves Tenjin. Runbooks: `docs/tenjin.md`.
 
 paths:
   /ping:
@@ -1591,20 +1591,20 @@ paths:
         in by Tenjin (`tools/tenjin/provision-callbacks.ts` builds the template): customer user
         id, analytics installation id, channel, campaign, site, creative, organic flag, event and
         click times, country, platform. Only those allow-listed parameters are kept; anything
-        else, an ad id for example, is dropped before storage. Empty values and macros Tenjin
-        left unfilled are stored as null.
+        else, an ad id for example, is dropped before it is sent. Empty values and macros Tenjin
+        left unfilled are sent as null.
 
-        The handler buffers the callback with one insert and answers. A retry of a callback
-        already stored, and a callback for a person under a deletion request, also answer 200,
-        so Tenjin does not keep retrying something that is already handled.
+        The handler sends the callback to Segment (`Tenjin Install`, `Tenjin Reattribution` or
+        `Tenjin Event`, `userId` = customer user id) and answers 200 once Segment accepted it.
+        A retry carries the same `messageId`, so Segment keeps one copy.
 
         A wrong secret, or none configured, gets exactly the router's answer to an unknown
-        path. A `HEAD` request is authorized and parsed but stores nothing.
+        path. A `HEAD` request is authorized and parsed but sends nothing.
       operationId: receiveTenjinCallback
       security: []
       responses:
         '200':
-          description: Stored, or already stored, or suppressed
+          description: Sent to Segment (a retry is sent again with the same `messageId`)
           content:
             application/json:
               schema:
@@ -1617,8 +1617,10 @@ paths:
           description: Missing or unknown `k`, missing `event`, or a value over the size caps
         '404':
           description: Wrong secret, or the endpoint is not configured
-        '500':
-          description: The buffer could not be written; Tenjin retries
+        '502':
+          description: Segment refused the event or did not answer; Tenjin retries
+        '503':
+          description: '`TENJIN_SEGMENT_WRITE_KEY` is not configured yet; Tenjin retries'
     post:
       tags:
         - Tenjin
@@ -1630,13 +1632,15 @@ paths:
       security: []
       responses:
         '200':
-          description: Stored, or already stored, or suppressed
+          description: Sent to Segment (a retry is sent again with the same `messageId`)
         '400':
           description: Missing or unknown `k`, missing `event`, or a value over the size caps
         '404':
           description: Wrong secret, or the endpoint is not configured
-        '500':
-          description: The buffer could not be written; Tenjin retries
+        '502':
+          description: Segment refused the event or did not answer; Tenjin retries
+        '503':
+          description: '`TENJIN_SEGMENT_WRITE_KEY` is not configured yet; Tenjin retries'
 
   /backoffice/tenjin/status:
     get:
@@ -1644,38 +1648,15 @@ paths:
         - Tenjin
       summary: The Tenjin pipeline at a glance (backoffice)
       description: |
-        Which parts are configured (callbacks, warehouse sink, report pull, alerts), the
-        warehouse `context`, the Tenjin app ids, the callback buffer (unflushed and claimed
-        rows, age of the oldest unflushed one, latest callback and the last 24 h count per kind
-        and platform) and the last 7 scheduled or manual runs. No user id appears in it.
+        Which parts are configured (callbacks, Segment, report pull, alerts), the Tenjin app
+        ids, the UTC time the daily pull starts, when the last callback of each kind arrived per
+        platform, and the last 7 scheduled or manual runs. No user id appears in it.
       operationId: getTenjinStatus
       security:
         - signedFetch: []
       responses:
         '200':
           description: Pipeline status
-        '401':
-          description: Missing or invalid signed fetch
-        '403':
-          description: Signer is not in ALLOWED_USERS
-
-  /backoffice/tenjin/flush:
-    post:
-      tags:
-        - Tenjin
-      summary: Flush the callback buffer to the warehouse now (backoffice)
-      description: |
-        Runs one pass of what the background loop does every `TENJIN_FLUSH_INTERVAL_MS`:
-        reclaims batches whose lease ran out, sends unflushed callbacks as `callbacks` events,
-        forwards pending deletion requests, and purges flushed rows past the retention. A pass
-        already in flight is not doubled (`skipped: busy`); without `ANALYTICS_API_TOKEN` the
-        pass sends nothing (`skipped: sink_not_configured`).
-      operationId: flushTenjin
-      security:
-        - signedFetch: []
-      responses:
-        '200':
-          description: What the pass sent, reclaimed and purged
         '401':
           description: Missing or invalid signed fetch
         '403':
@@ -1688,9 +1669,9 @@ paths:
       summary: Re-pull Tenjin reports for a date range (backoffice)
       description: |
         Reads spend and/or SKAN reports for `from`…`to` (UTC days, at most 90, not in the
-        future) from Tenjin's Reporting API and sends them to the warehouse, outside the daily
-        claim. The warehouse keeps the latest pull per key, so repeating a range is safe: this
-        is how a failed or late day is repaired.
+        future) from Tenjin's Reporting API and sends them to Segment, outside the daily claim.
+        Staging keeps the latest complete pull per day, so repeating a range is safe: this is
+        how a failed or late day is repaired.
       operationId: pullTenjinReports
       security:
         - signedFetch: []
@@ -1726,48 +1707,9 @@ paths:
         '403':
           description: Signer is not in ALLOWED_USERS
         '409':
-          description: Not configured (Tenjin token or warehouse sink), or a pull is already running
+          description: Not configured (Tenjin token or Segment write key), or a pull is already running
         '502':
-          description: Tenjin or the warehouse failed; the cause is in the service logs
-
-  /backoffice/tenjin/suppressions:
-    post:
-      tags:
-        - Tenjin
-      summary: Apply a deletion request to the Tenjin data (backoffice)
-      description: |
-        Stores a suppression for a customer user id and/or an analytics installation id,
-        deletes that person's rows from the callback buffer, stops later callbacks for them
-        from being stored, and forwards the request to the warehouse, whose staging filters
-        the ids out. The raw rows in the shared warehouse table are deleted by data-platform,
-        and Tenjin's own copy through privacy@tenjin.com; see `docs/tenjin.md`.
-      operationId: createTenjinSuppression
-      security:
-        - signedFetch: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [reason]
-              properties:
-                customer_user_id:
-                  type: string
-                analytics_installation_id:
-                  type: string
-                reason:
-                  type: string
-                  enum: [tenjin_request, account_deletion, manual]
-      responses:
-        '201':
-          description: Stored; says how many buffered rows were deleted and whether it reached the warehouse yet
-        '400':
-          description: No identifier, or an invalid reason
-        '401':
-          description: Missing or invalid signed fetch
-        '403':
-          description: Signer is not in ALLOWED_USERS
+          description: Tenjin or Segment failed; the cause is in the service logs
 
 components:
   securitySchemes:

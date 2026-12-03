@@ -37,7 +37,7 @@ import { IRateLimiterComponent } from './adapters/rate-limiter'
 import { IMagicComponent } from './adapters/magic'
 import { IContentPolicyComponent } from './adapters/content-policy'
 import { ITenjinDbComponent } from './adapters/tenjin-db'
-import { IDwhEventsComponent } from './adapters/dwh-events'
+import { ISegmentComponent } from './adapters/segment'
 import { ITenjinApiComponent } from './adapters/tenjin-api'
 import { ITenjinAlertsComponent } from './adapters/tenjin-alerts'
 import { ITenjinSyncComponent } from './adapters/tenjin-sync'
@@ -83,7 +83,7 @@ export type BaseComponents = {
   magic: IMagicComponent
   contentPolicy: IContentPolicyComponent
   tenjinDb: ITenjinDbComponent
-  dwhEvents: IDwhEventsComponent
+  tenjinSegment: ISegmentComponent
   tenjinApi: ITenjinApiComponent
   tenjinAlerts: ITenjinAlertsComponent
   tenjinSync: ITenjinSyncComponent

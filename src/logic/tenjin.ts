@@ -1,11 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
 /**
- * Tenjin attribution and ad spend into the warehouse (decentraland/godot-explorer#3403).
+ * Tenjin attribution and ad spend into the warehouse, through Segment
+ * (decentraland/godot-explorer#3403).
  *
  * The pure half: what a Tenjin S2S callback may carry and how it is parsed and keyed, the
  * callbacks this service provisions in Tenjin, and the windows and parameters of the daily report
- * pull. Nothing here does I/O.
+ * pull. How all of it becomes Segment events is in `tenjin-segment.ts`. Nothing here does I/O.
  */
 
 export const CALLBACK_KINDS = ['install', 'reattribution', 'event'] as const
@@ -24,7 +25,7 @@ const MAX_EVENT_LENGTH = 64
 
 /**
  * Query parameter → the Tenjin macro that fills it. These are the only values a callback can
- * carry: anything else in the query is dropped before it is stored.
+ * carry: anything else in the query is dropped before it is sent anywhere.
  *
  * Advertising ids, IP addresses, user agents, device ids, carriers, referrers and click ids are
  * deliberately absent, so they never leave Tenjin. The join to our own data only needs
@@ -181,7 +182,7 @@ export function parseFlag(value: string | null | undefined): boolean | null {
   }
 }
 
-/** The typed reading of a callback's raw values, sent to the warehouse next to them. */
+/** The typed reading of a callback's time and flag values. */
 export function typedCallbackFields(params: CallbackParams) {
   return {
     event_time: parseMillis(params.time_ms)?.toISOString() ?? null,
@@ -288,7 +289,7 @@ export function planCallbacks(
       name: callbackName(host, spec),
       event: spec.event,
       url: buildCallbackUrl(options.baseUrl, options.secret, spec.kind),
-      // Storing a callback is a write. Tenjin fills the macros into the URL whatever the method
+      // Delivering a callback is a write. Tenjin fills the macros into the URL whatever the method
       // (its docs say nothing about a POST body), so the handler reads the query string either way.
       http_method: 'POST',
       action: spec.action,
@@ -356,6 +357,25 @@ export function addDays(day: string, days: number): string {
   const date = new Date(`${day}T00:00:00Z`)
   date.setUTCDate(date.getUTCDate() + days)
   return utcDay(date)
+}
+
+/**
+ * `HH:MM` (24 h, UTC) → minutes after midnight, or null when it is not a valid time of day. The
+ * daily pull's start time is configured this way.
+ */
+export function parseUtcTimeOfDay(value: string | undefined): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((value ?? '').trim())
+  if (!match) {
+    return null
+  }
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null
+}
+
+/** Minutes after midnight UTC of an instant. */
+export function utcMinuteOfDay(date: Date): number {
+  return date.getUTCHours() * 60 + date.getUTCMinutes()
 }
 
 /** D-n … D-1: today is never pulled, it is incomplete. */

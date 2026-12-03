@@ -1,73 +1,93 @@
 import { Authenticator } from '@dcl/crypto'
 import { test } from '../components'
 import { getAuthHeaders, getIdentity, Identity } from '../utils/signed-fetch'
+import { SegmentTrack } from '../../src/logic/segment'
 
 const SECRET = 'integration-tenjin-callback-secret-0123456789abcdef'
 const QUERY = 'v=1&k=install&event=open&platform=android&cuid=ctl-user-1&iid=ctl-install-1&time_ms=1764000000000'
 
 // The handler reads the secret per request, so setting it here, before any request, is enough;
-// it is removed again so suites that run later in the same worker see the default.
+// it is removed again so suites that run later in the same worker see the default. Segment is
+// replaced by a spy: the real component would post to api.segment.io.
 test('tenjin callback endpoint', function ({ components }) {
+  let sent: SegmentTrack[]
+  let configured: boolean
+
   beforeAll(() => {
     process.env.TENJIN_CALLBACK_SECRET = SECRET
   })
 
   afterAll(async () => {
     delete process.env.TENJIN_CALLBACK_SECRET
-    await components.pg.query("DELETE FROM tenjin_callbacks WHERE customer_user_id LIKE 'ctl-%'")
+    await components.pg.query('DELETE FROM tenjin_callback_heartbeats')
   })
 
+  // Per test: the runner resets and restores every mock around each one.
   beforeEach(async () => {
-    await components.pg.query("DELETE FROM tenjin_callbacks WHERE customer_user_id LIKE 'ctl-%'")
+    sent = []
+    configured = true
+    jest.spyOn(components.tenjinSegment, 'isConfigured').mockImplementation(() => configured)
+    jest.spyOn(components.tenjinSegment, 'track').mockImplementation(async (messages) => {
+      sent.push(...messages)
+    })
+    await components.pg.query('DELETE FROM tenjin_callback_heartbeats')
   })
 
-  async function count() {
-    const result = await components.pg.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM tenjin_callbacks WHERE customer_user_id LIKE 'ctl-%'"
-    )
-    return result.rows[0].n
-  }
-
-  it('stores a callback once, however many times it arrives', async () => {
-    const first = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`)
-    const retry = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`)
-
-    expect(first.status).toBe(200)
-    expect(await first.json()).toEqual({ ok: true })
-    expect(retry.status).toBe(200)
-    expect(await count()).toBe(1)
-  })
-
-  it('accepts the same callback by POST', async () => {
+  it('sends the callback to Segment, answers 200 and records when it arrived', async () => {
     const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`, {
       method: 'POST',
       body: 'ignored'
     })
 
     expect(r.status).toBe(200)
-    expect(await count()).toBe(1)
+    expect(await r.json()).toEqual({ ok: true })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      event: 'Tenjin Install',
+      userId: 'ctl-user-1',
+      properties: expect.objectContaining({ tenjin_event: 'open', platform: 'android' })
+    })
+    const heartbeats = await components.pg.query('SELECT kind, platform FROM tenjin_callback_heartbeats')
+    expect(heartbeats.rows).toEqual([{ kind: 'install', platform: 'android' }])
+  })
+
+  it('accepts the same callback by GET, with the same messageId', async () => {
+    await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`, { method: 'POST' })
+    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`)
+
+    expect(r.status).toBe(200)
+    expect(sent.map((m) => m.messageId)).toEqual([sent[0].messageId, sent[0].messageId])
   })
 
   it('answers a wrong secret exactly like an unknown path', async () => {
-    const wrong = await components.localFetch.fetch(`/tenjin/callback/wrong?${QUERY}`)
-    const unknown = await components.localFetch.fetch(`/no-such-route`)
+    const wrong = await components.localFetch.fetch(`/tenjin/callback/wrong?${QUERY}`, { method: 'POST' })
+    const unknown = await components.localFetch.fetch(`/no-such-route`, { method: 'POST' })
 
     expect(wrong.status).toBe(404)
     expect(await wrong.text()).toBe(await unknown.text())
-    expect(await count()).toBe(0)
+    expect(sent).toEqual([])
   })
 
   it('answers 400 to a callback without a kind', async () => {
-    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?event=open`)
+    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?event=open`, { method: 'POST' })
 
     expect(r.status).toBe(400)
-    expect(await count()).toBe(0)
+    expect(sent).toEqual([])
+  })
+
+  it('answers 503 while Segment is not configured', async () => {
+    configured = false
+
+    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`, { method: 'POST' })
+
+    expect(r.status).toBe(503)
+    expect(sent).toEqual([])
   })
 })
 
 test('tenjin callback endpoint while unconfigured', function ({ components }) {
   it('answers 404 even to a well-formed callback', async () => {
-    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`)
+    const r = await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`, { method: 'POST' })
 
     expect(r.status).toBe(404)
   })
@@ -83,10 +103,8 @@ test('tenjin backoffice endpoints', function ({ components }) {
     process.env.ALLOWED_USERS = operator.realAccount.address
   })
 
-  afterAll(async () => {
+  afterAll(() => {
     delete process.env.ALLOWED_USERS
-    await components.pg.query("DELETE FROM tenjin_callbacks WHERE customer_user_id LIKE 'ctl-%'")
-    await components.pg.query("DELETE FROM tenjin_suppressions WHERE customer_user_id LIKE 'ctl-%'")
   })
 
   function signed(identity: Identity, method: string, path: string, body?: string, contentType = 'application/json') {
@@ -110,9 +128,7 @@ test('tenjin backoffice endpoints', function ({ components }) {
 
   it.each([
     ['GET', '/backoffice/tenjin/status'],
-    ['POST', '/backoffice/tenjin/flush'],
-    ['POST', '/backoffice/tenjin/reports/pull'],
-    ['POST', '/backoffice/tenjin/suppressions']
+    ['POST', '/backoffice/tenjin/reports/pull']
   ])('%s %s without a signed fetch responds 401', async (method, path) => {
     const r = await components.localFetch.fetch(path, { method })
 
@@ -125,21 +141,15 @@ test('tenjin backoffice endpoints', function ({ components }) {
     expect(r.status).toBe(403)
   })
 
-  it('reports what is configured and the buffer, without ids', async () => {
+  it('reports what is configured, when the pull runs and the latest callbacks, without ids', async () => {
     const r = await signed(operator, 'GET', '/backoffice/tenjin/status')
     const body = await r.json()
 
     expect(r.status).toBe(200)
-    expect(body.data.configured).toEqual({ callbacks: false, sink: false, reports: false, alerts: false })
-    expect(body.data.buffer).toEqual(expect.objectContaining({ unflushed: expect.any(Number) }))
-    expect(body.data.context).toBe('dev-mobile_bff#tenjin')
-  })
-
-  it('runs a flush on demand, which skips sending without a sink', async () => {
-    const r = await signed(operator, 'POST', '/backoffice/tenjin/flush')
-
-    expect(r.status).toBe(200)
-    expect((await r.json()).data).toMatchObject({ skipped: 'sink_not_configured' })
+    expect(body.data.configured).toEqual({ callbacks: false, segment: false, reports: false, alerts: false })
+    expect(body.data.pullTimeUtc).toBe('01:30')
+    expect(body.data.callbacks).toEqual(expect.any(Array))
+    expect(body.data.runs).toEqual(expect.any(Array))
   })
 
   it('validates a re-pull range, then refuses it while no Tenjin token is configured', async () => {
@@ -169,34 +179,12 @@ test('tenjin backoffice endpoints', function ({ components }) {
     expect((await refused.json()).error).toBe('TENJIN_API_TOKEN is not configured')
   })
 
-  it("stores a suppression and deletes the person's buffered rows", async () => {
-    process.env.TENJIN_CALLBACK_SECRET = SECRET
-    try {
-      await components.localFetch.fetch(`/tenjin/callback/${SECRET}?${QUERY}`)
-    } finally {
-      delete process.env.TENJIN_CALLBACK_SECRET
-    }
-
-    const r = await signed(
-      operator,
-      'POST',
-      '/backoffice/tenjin/suppressions',
-      JSON.stringify({ customer_user_id: 'ctl-user-1', reason: 'manual' })
-    )
-    const body = await r.json()
-
-    expect(r.status).toBe(201)
-    expect(body.data).toMatchObject({ reason: 'manual', deletedBufferRows: 1, forwardedToWarehouse: false })
-  })
-
   it.each([
-    [{ reason: 'manual' }, 'customer_user_id or analytics_installation_id is required'],
-    [{ customer_user_id: 'x', reason: 'because' }, 'reason must be one of tenjin_request, account_deletion, manual'],
-    [{ customer_user_id: 42, reason: 'manual' }, 'identifiers must be non-empty strings of at most 512 chars']
-  ])('refuses the suppression %o', async (payload, error) => {
-    const r = await signed(operator, 'POST', '/backoffice/tenjin/suppressions', JSON.stringify(payload))
+    ['POST', '/backoffice/tenjin/flush'],
+    ['POST', '/backoffice/tenjin/suppressions']
+  ])('%s %s no longer exists', async (method, path) => {
+    const r = await signed(operator, method, path, '{}')
 
-    expect(r.status).toBe(400)
-    expect((await r.json()).error).toBe(error)
+    expect(r.status).toBe(404)
   })
 })

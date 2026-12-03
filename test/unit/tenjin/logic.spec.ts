@@ -10,9 +10,11 @@ import {
   parseCallbackQuery,
   parseFlag,
   parseMillis,
+  parseUtcTimeOfDay,
   planCallbacks,
   reportQuery,
   typedCallbackFields,
+  utcMinuteOfDay,
   validateReportRange,
   S2SCallback
 } from '../../../src/logic/tenjin'
@@ -338,5 +340,26 @@ describe('report windows and queries', () => {
       date: '2026-11-27',
       spend: null
     })
+  })
+})
+
+describe('parseUtcTimeOfDay', () => {
+  it.each([
+    ['01:30', 90],
+    ['1:30', 90],
+    ['00:00', 0],
+    ['23:59', 1439],
+    [' 03:05 ', 185]
+  ])('reads %p as %p minutes', (value, minutes) => {
+    expect(parseUtcTimeOfDay(value)).toBe(minutes)
+  })
+
+  it.each(['', '24:00', '12:60', '3', '03:5', 'noon', undefined])('refuses %p', (value) => {
+    expect(parseUtcTimeOfDay(value)).toBeNull()
+  })
+
+  it('compares against the minute of the day in UTC', () => {
+    expect(utcMinuteOfDay(new Date('2026-12-10T01:29:59Z'))).toBe(89)
+    expect(utcMinuteOfDay(new Date('2026-12-10T01:30:00Z'))).toBe(90)
   })
 })

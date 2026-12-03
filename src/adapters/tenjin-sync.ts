@@ -6,39 +6,27 @@ import {
   REPORTS,
   ReportName,
   lookbackWindow,
-  normalizeReportRow,
+  parseUtcTimeOfDay,
   reportQuery,
-  typedCallbackFields,
-  utcDay
+  utcDay,
+  utcMinuteOfDay
 } from '../logic/tenjin'
-import { BufferedCallback } from './tenjin-db'
+import { pullRunMessage, reportRowMessages } from '../logic/tenjin-segment'
 import { TenjinApiError } from './tenjin-api'
 
 /**
- * The Tenjin pipeline's background work, in two loops:
+ * The Tenjin pipeline's background work, on one timer (every TENJIN_CHECK_INTERVAL_MS):
  *
- * - **Flush** (every TENJIN_FLUSH_INTERVAL_MS): callbacks buffered in Postgres are claimed in
- *   batches and sent to the warehouse as `callbacks` events, then purged after the retention.
- *   Claims are written into the rows, so replicas never send the same batch, and a send that is
- *   never confirmed returns to the queue when its lease runs out.
- * - **Daily pull** (checked every TENJIN_REPORT_CHECK_INTERVAL_MS): from TENJIN_REPORT_PULL_HOUR_UTC
- *   on, one replica claims the day and re-reads spend (D-7…D-1) and SKAN (D-30…D-1) from Tenjin's
- *   Reporting API, one `report_rows` event per page plus a `pull_run` summary. The warehouse
- *   keeps the latest pull per key, so re-reading a window never double counts.
+ * - **Daily pull**: from TENJIN_REPORT_PULL_TIME_UTC on, one replica claims the day and re-reads
+ *   spend (D-7…D-1) and SKAN (D-30…D-1) from Tenjin's Reporting API, every row as a Segment event
+ *   plus one `Tenjin Pull Run` per report. Staging keeps the latest complete pull per day, so
+ *   re-reading a window never double counts. The default 01:30 lands the rows in Segment's 03:05
+ *   warehouse load, before the 04:00 dbt build.
+ * - **Watchdog**: installs that stop arriving for 12 hours raise an alert.
  *
- * Everything is dormant until configured: no sink token means nothing is sent, no Tenjin token
- * means nothing is pulled. Neither loop ever throws out of its timer.
+ * Callbacks do not go through here: the handler sends each one to Segment before answering.
+ * Everything is dormant until configured, and the timer never throws.
  */
-
-export type FlushReport = {
-  skipped?: 'busy' | 'sink_not_configured'
-  reclaimed: number
-  batches: number
-  sent: number
-  failedBatches: number
-  suppressionsSent: number
-  purged: number
-}
 
 export type ReportPullSummary = { window: DateWindow; pages: number; rows: number }
 
@@ -63,24 +51,22 @@ export class TenjinRefusedError extends Error {
 }
 
 export type ITenjinSyncComponent = IBaseComponent & {
-  /** One flush now. Exposed for the backoffice and the tests; overlapping calls are skipped. */
-  flush(): Promise<FlushReport>
   /** The daily scheduler's check: claims and runs today's pull when it is due. */
   checkSchedule(now?: Date): Promise<ScheduleOutcome>
+  /** Alerts when installs have stopped arriving. */
+  watch(now?: Date): Promise<void>
   /** A pull outside the daily claim (backoffice re-pull), recorded as its own run. */
   pullNow(options: PullOptions): Promise<PullReport>
-  /** Forwards suppressions that have not reached the warehouse yet. Returns how many were sent. */
-  sendPendingSuppressions(): Promise<number>
+  /** When the daily pull starts, `HH:MM` UTC. */
+  pullTimeUtc(): string
 }
 
-const SCHEMA_VERSION = 1
 const DAILY_JOB = 'reports'
 const MANUAL_JOB = 'reports-manual'
 const STALE_CLAIM_MINUTES = 30
 const MAX_PULL_ATTEMPTS = 3
-const MAX_UNFLUSHED_AGE_DAYS = 30
-const BUFFER_STALE_SECONDS = 2 * 60 * 60
 const NO_INSTALLS_SECONDS = 12 * 60 * 60
+const DEFAULT_PULL_TIME_UTC = '01:30'
 
 export async function createTenjinSyncComponent({
   config,
@@ -88,177 +74,41 @@ export async function createTenjinSyncComponent({
   metrics,
   tenjinDb,
   tenjinApi,
-  dwhEvents,
+  tenjinSegment,
   tenjinAlerts
 }: Pick<
   AppComponents,
-  'config' | 'logs' | 'metrics' | 'tenjinDb' | 'tenjinApi' | 'dwhEvents' | 'tenjinAlerts'
+  'config' | 'logs' | 'metrics' | 'tenjinDb' | 'tenjinApi' | 'tenjinSegment' | 'tenjinAlerts'
 >): Promise<ITenjinSyncComponent> {
   const logger = logs.getLogger('tenjin-sync')
   const env = (await config.getString('ENV')) || 'local'
-  const flushIntervalMs = (await config.getNumber('TENJIN_FLUSH_INTERVAL_MS')) ?? 600_000
-  const batchSize = positiveOr(await config.getNumber('TENJIN_FLUSH_BATCH_SIZE'), 200)
-  const maxBatches = positiveOr(await config.getNumber('TENJIN_FLUSH_MAX_BATCHES'), 50)
-  const leaseSeconds = positiveOr(await config.getNumber('TENJIN_FLUSH_LEASE_SECONDS'), 300)
-  const retentionDays = positiveOr(await config.getNumber('TENJIN_BUFFER_RETENTION_DAYS'), 7)
-  const reportCheckIntervalMs = (await config.getNumber('TENJIN_REPORT_CHECK_INTERVAL_MS')) ?? 900_000
-  const pullHourUtc = (await config.getNumber('TENJIN_REPORT_PULL_HOUR_UTC')) ?? 3
+  const checkIntervalMs = (await config.getNumber('TENJIN_CHECK_INTERVAL_MS')) ?? 900_000
   const spendLookbackDays = positiveOr(await config.getNumber('TENJIN_SPEND_LOOKBACK_DAYS'), 7)
   const skanLookbackDays = positiveOr(await config.getNumber('TENJIN_SKAN_LOOKBACK_DAYS'), 30)
 
-  let flushTimer: NodeJS.Timeout | undefined
-  let reportTimer: NodeJS.Timeout | undefined
-  let flushing = false
+  const configuredPullTime = (await config.getString('TENJIN_REPORT_PULL_TIME_UTC')) || DEFAULT_PULL_TIME_UTC
+  const validPullTime = parseUtcTimeOfDay(configuredPullTime) !== null
+  if (!validPullTime) {
+    logger.warn('TENJIN_REPORT_PULL_TIME_UTC is not HH:MM; using the default', {
+      value: configuredPullTime,
+      default: DEFAULT_PULL_TIME_UTC
+    })
+  }
+  const pullTime = validPullTime ? configuredPullTime.trim() : DEFAULT_PULL_TIME_UTC
+  const pullMinute = parseUtcTimeOfDay(pullTime) ?? 90
+
+  let timer: NodeJS.Timeout | undefined
   let pulling = false
 
-  // ---- Flush ----
-
-  async function flush(): Promise<FlushReport> {
-    if (flushing) {
-      return { ...emptyFlushReport(), skipped: 'busy' }
+  function refusal(): string | null {
+    if (!tenjinApi.isConfigured()) {
+      return 'TENJIN_API_TOKEN is not configured'
     }
-    flushing = true
-    try {
-      return await runFlush()
-    } finally {
-      flushing = false
+    if (!tenjinSegment.isConfigured()) {
+      return 'TENJIN_SEGMENT_WRITE_KEY is not configured'
     }
+    return pulling ? 'a report pull is already running' : null
   }
-
-  function emptyFlushReport(): FlushReport {
-    return { reclaimed: 0, batches: 0, sent: 0, failedBatches: 0, suppressionsSent: 0, purged: 0 }
-  }
-
-  async function runFlush(): Promise<FlushReport> {
-    const report = emptyFlushReport()
-
-    if (dwhEvents.isConfigured()) {
-      report.reclaimed = await tenjinDb.reclaimStaleClaims(leaseSeconds)
-      let consecutiveFailures = 0
-      for (let i = 0; i < maxBatches; i++) {
-        const rows = await tenjinDb.claimBatch(batchSize)
-        if (rows.length === 0) {
-          break
-        }
-        try {
-          await dwhEvents.send('callbacks', {
-            schema_version: SCHEMA_VERSION,
-            env,
-            batch_id: randomUUID(),
-            sent_at: new Date().toISOString(),
-            rows: rows.map(toWarehouseRow)
-          })
-          await tenjinDb.markFlushed(rows.map((row) => row.id))
-          report.batches++
-          report.sent += rows.length
-          metrics.increment('tenjin_flush_rows_total', { result: 'sent' }, rows.length)
-          consecutiveFailures = 0
-        } catch (error) {
-          // The rows stay claimed and return to the queue when the lease runs out. A send that
-          // did land but was not marked is sent again later; the warehouse keeps the first row
-          // per dedupe_key.
-          report.failedBatches++
-          metrics.increment('tenjin_flush_rows_total', { result: 'failed' }, rows.length)
-          logger.warn('Tenjin flush batch failed', { rows: rows.length, error: (error as Error).message })
-          if (++consecutiveFailures >= 2) {
-            break
-          }
-        }
-        if (rows.length < batchSize) {
-          break
-        }
-      }
-      report.suppressionsSent = await sendPendingSuppressions().catch((error) => {
-        logger.warn('Tenjin suppressions not forwarded', { error: (error as Error).message })
-        return 0
-      })
-    } else {
-      report.skipped = 'sink_not_configured'
-    }
-
-    const purged = await tenjinDb.purge(retentionDays, MAX_UNFLUSHED_AGE_DAYS)
-    report.purged = purged.flushed + purged.expired
-    if (purged.expired > 0) {
-      logger.warn('Tenjin buffer rows expired before they were flushed', { rows: purged.expired })
-    }
-
-    await watch()
-
-    if (report.sent > 0 || report.failedBatches > 0 || report.reclaimed > 0) {
-      logger.info('Tenjin flush', {
-        sent: report.sent,
-        batches: report.batches,
-        failedBatches: report.failedBatches,
-        reclaimed: report.reclaimed,
-        purged: report.purged
-      })
-    }
-    return report
-  }
-
-  /** What one buffered callback looks like in the warehouse: the raw values and their typed reading. */
-  function toWarehouseRow(row: BufferedCallback) {
-    return {
-      dedupe_key: row.dedupeKey,
-      kind: row.kind,
-      event: row.event,
-      platform: row.platform,
-      bundle_id: row.bundleId,
-      customer_user_id: row.customerUserId,
-      analytics_installation_id: row.analyticsInstallationId,
-      received_at: row.receivedAt.toISOString(),
-      flush_attempts: row.flushAttempts,
-      ...typedCallbackFields(row.params),
-      params: row.params
-    }
-  }
-
-  /** Gauges, and the two silences worth waking someone for. */
-  async function watch(): Promise<void> {
-    const status = await tenjinDb.bufferStatus()
-    metrics.observe('tenjin_buffer_unflushed_rows', {}, status.unflushed)
-    metrics.observe('tenjin_buffer_oldest_unflushed_seconds', {}, status.oldestUnflushedSeconds ?? 0)
-
-    if (dwhEvents.isConfigured() && (status.oldestUnflushedSeconds ?? 0) > BUFFER_STALE_SECONDS) {
-      await tenjinAlerts.alert(
-        'buffer_stale',
-        `${status.unflushed} callbacks have waited more than 2 h to reach the warehouse; the generic events API may be down.`
-      )
-    }
-
-    // Only once installs have ever arrived: before go-live, silence is the normal state.
-    const lastInstall = await tenjinDb.lastCallbackAt('install')
-    if (lastInstall && Date.now() - lastInstall.getTime() > NO_INSTALLS_SECONDS * 1000) {
-      await tenjinAlerts.alert(
-        'no_installs',
-        'No install callback from Tenjin for 12 h. Check Callback Health in the Tenjin dashboard and that the route answers.'
-      )
-    }
-  }
-
-  async function sendPendingSuppressions(): Promise<number> {
-    if (!dwhEvents.isConfigured()) {
-      return 0
-    }
-    const pending = await tenjinDb.unsentSuppressions(100)
-    let sent = 0
-    for (const suppression of pending) {
-      await dwhEvents.send('suppression', {
-        schema_version: SCHEMA_VERSION,
-        env,
-        suppression_id: suppression.id,
-        customer_user_id: suppression.customerUserId,
-        analytics_installation_id: suppression.analyticsInstallationId,
-        reason: suppression.reason,
-        created_at: suppression.createdAt.toISOString()
-      })
-      await tenjinDb.markSuppressionsSent([suppression.id])
-      sent++
-    }
-    return sent
-  }
-
-  // ---- Report pull ----
 
   async function pullReports(
     trigger: PullReport['trigger'],
@@ -266,14 +116,9 @@ export async function createTenjinSyncComponent({
     pullId: string,
     today: string
   ): Promise<PullReport> {
-    if (!tenjinApi.isConfigured()) {
-      throw new TenjinRefusedError('TENJIN_API_TOKEN is not configured')
-    }
-    if (!dwhEvents.isConfigured()) {
-      throw new TenjinRefusedError('ANALYTICS_API_TOKEN is not configured')
-    }
-    if (pulling) {
-      throw new TenjinRefusedError('a report pull is already running')
+    const refused = refusal()
+    if (refused) {
+      throw new TenjinRefusedError(refused)
     }
     pulling = true
     const started = Date.now()
@@ -286,29 +131,41 @@ export async function createTenjinSyncComponent({
           options.from && options.to
             ? { start: options.from, end: options.to }
             : lookbackWindow(today, report === 'spend' ? spendLookbackDays : skanLookbackDays)
-        const params = reportQuery(report, window, tenjinApi.appIds())
+        const run = { report, pullId, trigger, pulledAt, window, env }
         try {
-          const { pages, rows } = await tenjinApi.reportPages(report, params, async (pageRows, page) => {
-            if (pageRows.length === 0) {
-              return
+          const { pages, rows } = await tenjinApi.reportPages(
+            report,
+            reportQuery(report, window, tenjinApi.appIds()),
+            async (pageRows, page) => {
+              if (pageRows.length > 0) {
+                await tenjinSegment.track(
+                  reportRowMessages({ report, pullId, pulledAt, window, page, rows: pageRows, env })
+                )
+              }
             }
-            await dwhEvents.send('report_rows', {
-              schema_version: SCHEMA_VERSION,
-              env,
-              report,
-              pull_id: pullId,
-              pulled_at: pulledAt,
-              window,
-              params,
-              page,
-              rows: pageRows.map(normalizeReportRow)
-            })
-          })
+          )
+          await tenjinSegment.track([
+            pullRunMessage({ ...run, finishedAt: new Date().toISOString(), status: 'ok', pages, rows, error: null })
+          ])
           result.reports[report] = { window, pages, rows }
           metrics.increment('tenjin_report_pulls_total', { report, result: 'ok' })
           metrics.increment('tenjin_report_rows_total', { report }, rows)
         } catch (error) {
           metrics.increment('tenjin_report_pulls_total', { report, result: 'failed' })
+          // Best effort: tells staging not to trust this pull's partial rows. If Segment itself is
+          // what failed, this fails too, and the missing run says the same thing.
+          await tenjinSegment
+            .track([
+              pullRunMessage({
+                ...run,
+                finishedAt: new Date().toISOString(),
+                status: 'failed',
+                pages: 0,
+                rows: 0,
+                error: (error as Error).message.slice(0, 500)
+              })
+            ])
+            .catch(() => undefined)
           if (error instanceof TenjinApiError && error.isAuthFailure) {
             await tenjinAlerts.alert(
               'api_unauthorized',
@@ -320,16 +177,6 @@ export async function createTenjinSyncComponent({
       }
 
       result.durationMs = Date.now() - started
-      await dwhEvents.send('pull_run', {
-        schema_version: SCHEMA_VERSION,
-        env,
-        pull_id: pullId,
-        trigger,
-        pulled_at: pulledAt,
-        finished_at: new Date().toISOString(),
-        duration_ms: result.durationMs,
-        reports: result.reports
-      })
       logger.info('Tenjin reports pulled', {
         pullId,
         trigger,
@@ -343,10 +190,10 @@ export async function createTenjinSyncComponent({
   }
 
   async function checkSchedule(now: Date = new Date()): Promise<ScheduleOutcome> {
-    if (!tenjinApi.isConfigured() || !dwhEvents.isConfigured()) {
+    if (!tenjinApi.isConfigured() || !tenjinSegment.isConfigured()) {
       return 'disabled'
     }
-    if (now.getUTCHours() < pullHourUtc) {
+    if (utcMinuteOfDay(now) < pullMinute) {
       return 'not_due'
     }
     const period = utcDay(now)
@@ -376,17 +223,23 @@ export async function createTenjinSyncComponent({
     }
   }
 
+  async function watch(now: Date = new Date()): Promise<void> {
+    // Only once installs have ever arrived: before go-live, silence is the normal state.
+    const lastInstall = await tenjinDb.lastCallbackAt('install')
+    if (lastInstall && now.getTime() - lastInstall.getTime() > NO_INSTALLS_SECONDS * 1000) {
+      await tenjinAlerts.alert(
+        'no_installs',
+        'No install callback from Tenjin for 12 h. Check Callback Health in the Tenjin dashboard and that the route answers.'
+      )
+    }
+  }
+
   async function pullNow(options: PullOptions): Promise<PullReport> {
     const pullId = randomUUID()
     // Checked before the run is recorded, so a refusal leaves no failed run behind.
-    if (!tenjinApi.isConfigured()) {
-      throw new TenjinRefusedError('TENJIN_API_TOKEN is not configured')
-    }
-    if (!dwhEvents.isConfigured()) {
-      throw new TenjinRefusedError('ANALYTICS_API_TOKEN is not configured')
-    }
-    if (pulling) {
-      throw new TenjinRefusedError('a report pull is already running')
+    const refused = refusal()
+    if (refused) {
+      throw new TenjinRefusedError(refused)
     }
     await tenjinDb.claimJobRun(MANUAL_JOB, pullId, { staleAfterMinutes: STALE_CLAIM_MINUTES, maxAttempts: 1 })
     try {
@@ -399,51 +252,38 @@ export async function createTenjinSyncComponent({
     }
   }
 
-  // ---- Lifecycle ----
+  async function tick() {
+    try {
+      await checkSchedule()
+    } catch (error) {
+      logger.error('Tenjin report schedule check failed', { error: (error as Error).message })
+    }
+    try {
+      await watch()
+    } catch (error) {
+      logger.error('Tenjin watchdog failed', { error: (error as Error).message })
+    }
+  }
 
   async function start() {
-    // A non-positive interval disables a loop; the integration tests set both that way and
-    // drive flush() and checkSchedule() by hand.
-    if (flushIntervalMs > 0) {
-      flushTimer = setInterval(async () => {
-        try {
-          await flush()
-        } catch (error) {
-          // The buffer is durable: whatever this pass missed is still there for the next one.
-          logger.error('Tenjin flush failed', { error: (error as Error).message })
-        }
-      }, flushIntervalMs)
-      flushTimer.unref()
+    // A non-positive interval disables the timer; the integration tests set it that way and
+    // drive checkSchedule() and watch() by hand.
+    if (checkIntervalMs > 0) {
+      timer = setInterval(tick, checkIntervalMs)
+      timer.unref()
     } else {
-      logger.info('Tenjin flush timer disabled', { flushIntervalMs })
-    }
-
-    if (reportCheckIntervalMs > 0) {
-      reportTimer = setInterval(async () => {
-        try {
-          await checkSchedule()
-        } catch (error) {
-          logger.error('Tenjin report schedule check failed', { error: (error as Error).message })
-        }
-      }, reportCheckIntervalMs)
-      reportTimer.unref()
-    } else {
-      logger.info('Tenjin report timer disabled', { reportCheckIntervalMs })
+      logger.info('Tenjin timer disabled', { checkIntervalMs })
     }
   }
 
   async function stop() {
-    if (flushTimer) {
-      clearInterval(flushTimer)
-      flushTimer = undefined
-    }
-    if (reportTimer) {
-      clearInterval(reportTimer)
-      reportTimer = undefined
+    if (timer) {
+      clearInterval(timer)
+      timer = undefined
     }
   }
 
-  return { start, stop, flush, checkSchedule, pullNow, sendPendingSuppressions }
+  return { start, stop, checkSchedule, watch, pullNow, pullTimeUtc: () => pullTime }
 }
 
 /** A config number that is absent, empty or non-positive falls back rather than disabling. */

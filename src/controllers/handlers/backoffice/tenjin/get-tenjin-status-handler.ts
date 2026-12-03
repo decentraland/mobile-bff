@@ -1,20 +1,21 @@
 import { DecentralandSignatureContext } from '@dcl/crypto-middleware'
 import { HandlerContextWithPath } from '../../../../types'
 import { requireBackofficeUser } from '../push/shared'
+import { MIN_CALLBACK_SECRET_LENGTH } from '../../../../logic/tenjin'
 
 /**
- * The pipeline at a glance: what is configured, the buffer (counts, oldest unflushed, latest
- * callback per kind and platform) and the last runs. No user id appears in it.
+ * The pipeline at a glance: what is configured, when the last callback of each kind arrived per
+ * platform, when the daily pull starts, and the last runs. No user id appears in it.
  */
 export async function getTenjinStatusHandler(
   context: HandlerContextWithPath<
-    'tenjinDb' | 'dwhEvents' | 'tenjinApi' | 'tenjinAlerts' | 'logs' | 'config',
+    'tenjinDb' | 'tenjinSegment' | 'tenjinApi' | 'tenjinAlerts' | 'tenjinSync' | 'logs' | 'config',
     '/backoffice/tenjin/status'
   > &
     DecentralandSignatureContext<any>
 ) {
   const {
-    components: { tenjinDb, dwhEvents, tenjinApi, tenjinAlerts, logs, config }
+    components: { tenjinDb, tenjinSegment, tenjinApi, tenjinAlerts, tenjinSync, logs, config }
   } = context
   const auth = await requireBackofficeUser(config, context.verification)
   if ('response' in auth) {
@@ -22,21 +23,21 @@ export async function getTenjinStatusHandler(
   }
   try {
     const secret = (await config.getString('TENJIN_CALLBACK_SECRET')) || ''
-    const [buffer, runs] = await Promise.all([tenjinDb.bufferStatus(), tenjinDb.recentJobRuns(7)])
+    const [callbacks, runs] = await Promise.all([tenjinDb.callbackHeartbeats(), tenjinDb.recentJobRuns(7)])
     return {
       status: 200,
       body: {
         ok: true,
         data: {
           configured: {
-            callbacks: secret.length >= 32,
-            sink: dwhEvents.isConfigured(),
+            callbacks: secret.length >= MIN_CALLBACK_SECRET_LENGTH,
+            segment: tenjinSegment.isConfigured(),
             reports: tenjinApi.isConfigured(),
             alerts: tenjinAlerts.isConfigured()
           },
-          context: dwhEvents.context,
           appIds: tenjinApi.appIds(),
-          buffer,
+          pullTimeUtc: tenjinSync.pullTimeUtc(),
+          callbacks,
           runs
         }
       }

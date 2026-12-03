@@ -28,9 +28,8 @@ async function initComponents(): Promise<TestComponents> {
   // and its 5s timer would claim deliveries from whichever suite happens to have rows in
   // flight. push-db.spec drives tick() by hand instead.
   process.env.PUSH_DISPATCH_INTERVAL_MS = '0'
-  // Same for the Tenjin loops: suites that exercise them drive flush() and checkSchedule().
-  process.env.TENJIN_FLUSH_INTERVAL_MS = '0'
-  process.env.TENJIN_REPORT_CHECK_INTERVAL_MS = '0'
+  // Same for the Tenjin timer: suites that exercise it drive checkSchedule() and watch().
+  process.env.TENJIN_CHECK_INTERVAL_MS = '0'
   // One port per suite, not one per Jest worker. Every integration suite boots a real HTTP
   // server; a worker runs its suites one after another, and the socket the previous one held
   // is not always released by the time the next one binds, so the loser dies with EADDRINUSE

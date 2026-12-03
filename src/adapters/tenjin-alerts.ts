@@ -3,14 +3,14 @@ import { AppComponents } from '../types'
 
 /**
  * Slack alerts for the Tenjin pipeline. The pipeline's main failure mode is silence — callbacks
- * that stop arriving, a buffer that stops draining, a pull that keeps failing — so these are
- * the only places it speaks up.
+ * that stop arriving, Segment refusing them, a pull that keeps failing — so these are the only
+ * places it speaks up.
  *
  * Its own webhook (`TENJIN_ALERT_SLACK_WEBHOOK_URL`), not the account-deletion one. Each kind is
  * sent at most once an hour, and a failure to post is logged, never thrown.
  */
 
-export type TenjinAlertKind = 'pull_failed' | 'buffer_stale' | 'no_installs' | 'api_unauthorized'
+export type TenjinAlertKind = 'pull_failed' | 'segment_failing' | 'no_installs' | 'api_unauthorized'
 
 export type ITenjinAlertsComponent = {
   isConfigured(): boolean

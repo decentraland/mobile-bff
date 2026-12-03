@@ -6,7 +6,7 @@ import { REPORTS, ReportName, isReportName, utcDay, validateReportRange } from '
 
 /**
  * Re-pulls Tenjin reports for a date range (at most 90 days) now, outside the daily claim, and
- * sends them to the warehouse. The warehouse keeps the latest pull per key, so this is safe to
+ * sends them to Segment. Staging keeps the latest complete pull per day, so this is safe to
  * repeat: it is how a failed or late day is repaired.
  */
 export async function pullTenjinReportsHandler(
