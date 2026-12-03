@@ -68,6 +68,19 @@ version number cannot separate broken from fixed — only the track can. The han
 enforces the cap; soft gates (`recommendedVersionNumber`) still work on those builds and
 stay unrestricted.
 
+#### Tenjin (attribution + ad spend → Segment → warehouse)
+
+- `GET/POST /tenjin/callback/:secret` - Tenjin S2S callbacks, public; the path segment is the
+  shared secret `TENJIN_CALLBACK_SECRET` (wrong or unset → the router's own 404)
+- `/backoffice/tenjin/{status,reports/pull}` - operator endpoints
+
+The callback handler sends each callback to Segment (`src/adapters/segment.ts`, its own
+source, `TENJIN_SEGMENT_WRITE_KEY`) before answering, so nothing about a callback is stored
+here. `src/adapters/tenjin-sync.ts` pulls Tenjin reports daily into the same source. What the
+events look like: `src/logic/tenjin-segment.ts`. Never log the callback URL, its params or ids:
+the logger runs at every level in production. Laptop-only scripts (callback provisioning,
+signed backoffice requests) live in `tools/`. Runbooks: `docs/tenjin.md`.
+
 #### Content Moderation (Backoffice)
 
 Backoffice endpoints require signed fetch + wallet address in `ALLOWED_USERS` env var:

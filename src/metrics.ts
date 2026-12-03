@@ -54,6 +54,25 @@ export const metricDeclarations = {
     help: 'GET /device-support lookups by whether the queried SoC had a row',
     type: IMetricsComponent.CounterType,
     labelNames: ['found']
+  },
+  // Tenjin S2S callbacks by kind and what happened to them. `unauthorized` climbing means
+  // someone is probing the route or a callback still carries a rotated secret; `invalid` means
+  // Tenjin changed the template; `error` means Segment refused or did not answer and Tenjin is
+  // retrying; `not_configured` means callbacks arrive before TENJIN_SEGMENT_WRITE_KEY is set.
+  tenjin_callbacks_total: {
+    help: 'Tenjin S2S callbacks by kind and result (sent, invalid, unauthorized, not_configured, error)',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['kind', 'result']
+  },
+  tenjin_report_pulls_total: {
+    help: 'Tenjin Reporting API pulls by report and result',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['report', 'result']
+  },
+  tenjin_report_rows_total: {
+    help: 'Rows read from the Tenjin Reporting API, by report',
+    type: IMetricsComponent.CounterType,
+    labelNames: ['report']
   }
 }
 
