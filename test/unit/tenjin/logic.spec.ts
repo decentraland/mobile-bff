@@ -12,6 +12,7 @@ import {
   parseMillis,
   parseUtcTimeOfDay,
   planCallbacks,
+  sameCallbackUrl,
   reportQuery,
   typedCallbackFields,
   utcMinuteOfDay,
@@ -251,6 +252,30 @@ describe('callback provisioning', () => {
     }))
 
     expect(planCallbacks(created, { baseUrl, secret: SECRET }).map((s) => s.op)).toEqual(Array(6).fill('unchanged'))
+  })
+
+  it('is idempotent once Tenjin has stored the URL with its parameters sorted', () => {
+    const stored = planCallbacks([], { baseUrl, secret: SECRET }).map((s, i) => {
+      const desired = s.op === 'create' ? s.desired : ({} as S2SCallback)
+      const url = new URL(desired.url)
+      url.search = [...url.searchParams.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => `${key}=${value}`)
+        .join('&')
+      return { ...desired, url: decodeURI(url.toString()), id: `id-${i}` }
+    })
+    expect(stored[0].url).toContain('?acquired_ms={{acquired_at_ms}}&app_version=')
+
+    expect(planCallbacks(stored, { baseUrl, secret: SECRET }).map((s) => s.op)).toEqual(Array(6).fill('unchanged'))
+  })
+
+  it('still sees a changed parameter value or secret as a change', () => {
+    const plan = planCallbacks([], { baseUrl, secret: SECRET })
+    const desired = plan[0].op === 'create' ? plan[0].desired : ({} as S2SCallback)
+
+    expect(sameCallbackUrl(desired.url, desired.url.replace('k=install', 'k=event'))).toBe(false)
+    expect(sameCallbackUrl(desired.url, desired.url.replace(SECRET, 'x'.repeat(64)))).toBe(false)
+    expect(sameCallbackUrl(desired.url, desired.url.replace('&lat={{limit_ad_tracking_integer}}', ''))).toBe(false)
   })
 
   it('patches a callback that drifted, and says which fields', () => {

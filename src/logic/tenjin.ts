@@ -246,6 +246,27 @@ export function buildCallbackUrl(baseUrl: string, secret: string, kind: Callback
   return `${base}/tenjin/callback/${encodeURIComponent(secret)}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}`
 }
 
+/**
+ * Tenjin stores a callback URL with its query parameters sorted by name, so the order they were
+ * sent in is not a change: same origin, path and parameters is the same callback.
+ */
+export function sameCallbackUrl(a: string, b: string): boolean {
+  let left: URL
+  let right: URL
+  try {
+    left = new URL(a)
+    right = new URL(b)
+  } catch {
+    return a === b
+  }
+  const params = (url: URL) =>
+    [...url.searchParams.entries()]
+      .map(([key, value]) => `${key}=${value}`)
+      .sort()
+      .join('&')
+  return left.origin === right.origin && left.pathname === right.pathname && params(left) === params(right)
+}
+
 /** An S2S callback as Tenjin's Campaign Management API describes it. */
 export type S2SCallback = {
   id?: string
@@ -303,8 +324,10 @@ export function planCallbacks(
     if (!current) {
       return { op: 'create', desired }
     }
-    const changed = (Object.keys(desired) as Array<keyof S2SCallback>).filter(
-      (key) => key !== 'id' && JSON.stringify(current[key] ?? null) !== JSON.stringify(desired[key])
+    const changed = (Object.keys(desired) as Array<keyof S2SCallback>).filter((key) =>
+      key === 'url'
+        ? !sameCallbackUrl(current.url, desired.url)
+        : key !== 'id' && JSON.stringify(current[key] ?? null) !== JSON.stringify(desired[key])
     )
     return changed.length === 0
       ? { op: 'unchanged', id: current.id!, desired }
