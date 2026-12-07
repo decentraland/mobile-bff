@@ -38,6 +38,11 @@ import { createThirdwebProxyComponent } from './adapters/thirdweb-proxy'
 import { createRateLimiterComponent } from './adapters/rate-limiter'
 import { createMagicComponent } from './adapters/magic'
 import { createContentPolicyComponent } from './adapters/content-policy'
+import { createTenjinDbComponent } from './adapters/tenjin-db'
+import { createSegmentComponent } from './adapters/segment'
+import { createTenjinApiComponent } from './adapters/tenjin-api'
+import { createTenjinAlertsComponent } from './adapters/tenjin-alerts'
+import { createTenjinSyncComponent } from './adapters/tenjin-sync'
 
 // Initialize all the components of the app
 export async function initComponents(): Promise<AppComponents> {
@@ -104,6 +109,25 @@ export async function initComponents(): Promise<AppComponents> {
   const rateLimiter = await createRateLimiterComponent({ metrics })
   const magic = await createMagicComponent({ config, fetch, logs })
   const contentPolicy = await createContentPolicyComponent({ fetch, config, logs, featureFlagsDb, placesDb })
+  const tenjinDb = await createTenjinDbComponent({ pg })
+  const tenjinSegment = createSegmentComponent(
+    { fetch },
+    {
+      writeKey: (await config.getString('TENJIN_SEGMENT_WRITE_KEY')) || '',
+      url: await config.getString('TENJIN_SEGMENT_URL')
+    }
+  )
+  const tenjinApi = await createTenjinApiComponent({ config, fetch })
+  const tenjinAlerts = await createTenjinAlertsComponent({ config, fetch, logs })
+  const tenjinSync = await createTenjinSyncComponent({
+    config,
+    logs,
+    metrics,
+    tenjinDb,
+    tenjinApi,
+    tenjinSegment,
+    tenjinAlerts
+  })
 
   await instrumentHttpServerWithPromClientRegistry({ metrics, server, config, registry: metrics.registry! })
 
@@ -142,7 +166,13 @@ export async function initComponents(): Promise<AppComponents> {
     thirdwebProxy,
     rateLimiter,
     magic,
-    contentPolicy
+    contentPolicy,
+    tenjinDb,
+    tenjinSegment,
+    tenjinApi,
+    tenjinAlerts,
+    // After pg: its timer claims job runs, and start order is this object's key order.
+    tenjinSync
   }
 }
 

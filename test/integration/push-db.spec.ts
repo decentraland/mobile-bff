@@ -384,7 +384,11 @@ describe('push attribution links', () => {
     respond = () => ({ status: 'sent', providerMsgId: 'projects/test/messages/2' })
     const second = await dispatcher.tick()
     expect(second).toMatchObject({ claimed: 1, sent: 1, drainedCampaigns: 1 })
-    expect(sent.map((m) => m.token)).toEqual(['token-flaky', 'token-gone', 'token-flaky'])
+    // Both went out on the first pass, in claim order, which within one campaign is whatever
+    // order the heap returns; only the retry on the second pass has a fixed position.
+    const tokens = sent.map((m) => m.token)
+    expect(tokens.slice(0, 2).sort()).toEqual(['token-flaky', 'token-gone'])
+    expect(tokens.slice(2)).toEqual(['token-flaky'])
 
     const stats = await pushDb.getStats(campaign.id)
     expect(stats).toMatchObject({ sent: 1, failed: 1, pending: 0, inFlight: 0 })
