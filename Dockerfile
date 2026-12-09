@@ -1,4 +1,4 @@
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 as builderenv
+FROM node:24.24.0-alpine@sha256:7d55d6023106f9c90ddf946e98fcbc979b53c2f5141e7b5b9fd3d115330e832a as builderenv
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ RUN npm prune --production
 
 ########################## END OF BUILD STAGE ##########################
 
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node:24.24.0-alpine@sha256:7d55d6023106f9c90ddf946e98fcbc979b53c2f5141e7b5b9fd3d115330e832a
 
 # NODE_ENV is used to configure some runtime options, like JSON logger
 ENV NODE_ENV production
