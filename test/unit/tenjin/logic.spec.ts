@@ -237,7 +237,7 @@ describe('callback provisioning', () => {
     expect(plan.map((s) => s.op)).toEqual(['create', 'create', 'create', 'create', 'create', 'create'])
     expect(plan[0].op === 'create' && plan[0].desired).toMatchObject({
       name: `mobile-bff ${host} install`,
-      http_method: 'POST',
+      http_method: 'GET',
       active: true,
       first_party: true,
       advertising_id_filter: false,

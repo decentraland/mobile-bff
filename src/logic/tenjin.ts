@@ -310,9 +310,9 @@ export function planCallbacks(
       name: callbackName(host, spec),
       event: spec.event,
       url: buildCallbackUrl(options.baseUrl, options.secret, spec.kind),
-      // Delivering a callback is a write. Tenjin fills the macros into the URL whatever the method
-      // (its docs say nothing about a POST body), so the handler reads the query string either way.
-      http_method: 'POST',
+      // GET: with POST, every delivery to .zone failed (0% in Callback Health) while the same URL,
+      // macros filled, answers 200 to both methods. Tenjin does not document what a POST carries.
+      http_method: 'GET',
       action: spec.action,
       active: true,
       first_party: true,
