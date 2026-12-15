@@ -6,7 +6,7 @@ source of its own, so Segment's warehouse sync lands it in Snowflake next to the
 (decentraland/godot-explorer#3403): CPA, D1 retention and the funnel by channel and campaign.
 
 ```
-Tenjin ─S2S callback (POST, secret in path)─▶ /tenjin/callback/:secret ──┐ one track per callback,
+Tenjin ─S2S callback (GET, secret in path)──▶ /tenjin/callback/:secret ──┐ one track per callback,
                                                                           │ before answering 200
 Tenjin Reporting API ◀─ daily pull, 01:30 UTC ─▶ rows + pull runs ────────┤
   (spend, skan_apple, skan_ad_network)                                    ▼
